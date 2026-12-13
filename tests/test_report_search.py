@@ -1,4 +1,4 @@
-"""The dashboard incident queue has an accessible search box that filters within the selected tab."""
+"""Search and incident links in the dashboard's incident queue."""
 from __future__ import annotations
 
 import json
@@ -83,8 +83,7 @@ def test_demo_dashboard_includes_search_field(tmp_path):
     assert 'aria-label="Filter incidents' in html
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
-def test_dashboard_search_filters_by_date_segment_problem_and_tab():
+def _run_dashboard(checks, fragment=""):
     html = render(_sample_incidents(), title="Patrol", run_date="2026-11-26")
     data_json = html.split('<script type="application/json" id="data">')[1].split("</script>")[0]
     js_code = html.split(f'<script type="application/json" id="data">{data_json}</script><script>')[1].split(
@@ -124,12 +123,27 @@ global.document = {
   getElementById: id => els[id] || makeEl(id),
   querySelectorAll: sel => sel === '[data-tab]' ? tabBtns : [],
 };
-global.window = { matchMedia: () => ({ matches: false }) };
+const location = new URL('file:///report/dashboard.html' + %s);
+const history = { replaceState(state, title, url) { location.href = url; } };
+const events = {};
+let scrolled = false;
+document.querySelector = () => ({scrollIntoView() { scrolled = true; }});
+global.window = { location, history, addEventListener(name, fn) { events[name] = fn; },
+                  matchMedia: () => ({ matches: false }) };
 %s
 function visibleItems() {
   return (els.list.innerHTML.match(/class="item"/g) || []).length;
 }
 function assert(cond, msg) { if (!cond) throw new Error(msg); }
+""" % (json.dumps(data_json), json.dumps(fragment), js_code)
+
+    proc = subprocess.run(["node", "-e", harness + checks], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_dashboard_search_filters_by_date_segment_problem_and_tab():
+    _run_dashboard("""
 
 // Default tab is 'escalate' (2 incidents: 2026-11-23 card, 2026-11-25 travel)
 assert(visibleItems() === 2, 'initial escalate count: ' + visibleItems());
@@ -159,7 +173,44 @@ assert(visibleItems() === 1, 'problem filter in all tab');
 els.search.listeners.keydown[0]({ key: 'Escape' });
 assert(els.search.value === '', 'escape cleared value');
 assert(visibleItems() === 3, 'all 3 restored after clear');
-""" % (json.dumps(data_json), js_code)
+""")
 
-    proc = subprocess.run(["node", "-e", harness], capture_output=True, text=True, check=False)
-    assert proc.returncode == 0, proc.stderr or proc.stdout
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_incident_link_opens_the_right_tab_and_tracks_selection():
+    _run_dashboard("""
+assert(tabBtns.find(b => b.dataset.tab === 'fixed').attrs['aria-selected'], 'fixed tab');
+assert(els.list.innerHTML.includes('data-i="0" aria-current="true"'), 'first incident selected');
+const heading = '<h2>' + fmtDate('2026-10-28') + '</h2>';
+assert(els.detail.innerHTML.includes(heading) && scrolled, 'linked detail in view');
+assert(els.detail.innerHTML.includes('>Copy link</button>'), 'copy button');
+select(2, true);
+assert(location.href === 'file:///report/dashboard.html#incident=2', 'trail replaces fragment');
+select(1);
+assert(location.hash === '#incident=1', 'list replaces fragment');
+location.hash = '#incident=0';
+events.hashchange();
+assert(els.detail.innerHTML.includes(heading), 'follow a new link in the same page');
+""", fragment="#incident=0")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+@pytest.mark.parametrize("fragment", ["#gate", "#incident=", "#incident=-1", "#incident=0x", "#incident=3"])
+def test_invalid_incident_link_keeps_default_selection(fragment):
+    _run_dashboard("""
+assert(els.list.innerHTML.includes('data-i="1" aria-current="true"'), 'default incident');
+assert(visibleItems() === 2 && !scrolled, 'default tab without scrolling');
+""", fragment=fragment)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_copy_link_includes_the_default_selection():
+    _run_dashboard("""
+let copied;
+window.navigator = { clipboard: { writeText(text) { copied = text; } } };
+copyLink().then(() => {
+  assert(copied === 'file:///report/dashboard.html#incident=1', 'copy default selection');
+  assert(els.toast.textContent === 'Link copied', 'announce success');
+  clearTimeout(els.toast._t);
+});
+""")
