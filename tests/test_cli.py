@@ -90,13 +90,60 @@ def test_patrol_quiet_with_json_is_refused(tmp_path, capsys):
     assert "--quiet" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("planted, expected_code", [(False, 0), (True, 2)])
+@pytest.mark.parametrize("output", ["--json", "--quiet"])
+def test_patrol_open_preserves_output_and_exit_code(tmp_path, monkeypatch, capfd, planted, expected_code, output):
+    import json
+    import os
+    import webbrowser
+
+    def unavailable(url):
+        # A browser launcher can write directly to the stdout it inherited.
+        print("browser output")
+        os.write(1, b"launcher output\n")
+        raise webbrowser.Error("No browser")
+
+    monkeypatch.delenv("DATARANGER_WEBHOOK", raising=False)
+    monkeypatch.setattr(webbrowser, "open", unavailable)
+    args = ["patrol", *_patrol_files(tmp_path, planted), "--fail-on-escalate", output]
+    assert main(args) == expected_code
+    before = capfd.readouterr()
+    assert main([*args, "--open"]) == expected_code
+    captured = capfd.readouterr()
+    assert captured.out == before.out
+    assert "Could not open a browser" in captured.err
+    assert str(tmp_path / "report" / "dashboard.html") in captured.err
+    os.write(1, b"after launch\n")
+    assert capfd.readouterr().out == "after launch\n"
+    if output == "--json":
+        assert json.loads(captured.out)["escalate"] == int(planted)
+    elif not planted:
+        assert captured.out == ""
+
+
+def test_patrol_open_skips_browser_on_input_error(tmp_path, monkeypatch):
+    import webbrowser
+
+    monkeypatch.setattr(webbrowser, "open", lambda url: pytest.fail("no report to open"))
+    args = ["patrol", *_patrol_files(tmp_path, planted=False), "--amount", "missing"]
+    for flags in ([], ["--open"]):
+        with pytest.raises(SystemExit, match="missing"):
+            main([*args, *flags])
+    assert not (tmp_path / "report" / "dashboard.html").exists()
+
+
+@pytest.mark.parametrize("command", ["demo", "patrol"])
 @pytest.mark.parametrize("open_report", [False, True])
-def test_demo_opens_dashboard_only_when_requested(tmp_path, monkeypatch, open_report):
+def test_opens_dashboard_only_when_requested(tmp_path, monkeypatch, command, open_report):
     import webbrowser
 
     monkeypatch.chdir(tmp_path)
-    out = tmp_path / "report with spaces"
-    dashboard = out / "dashboard.html"
+    if command == "demo":
+        args = ["demo", "--out", "report with spaces"]
+        dashboard = tmp_path / "report with spaces" / "dashboard.html"
+    else:
+        args = ["patrol", *_patrol_files(tmp_path, planted=False)]
+        dashboard = tmp_path / "report" / "dashboard.html"
     opened = []
 
     def open_browser(url):
@@ -105,7 +152,6 @@ def test_demo_opens_dashboard_only_when_requested(tmp_path, monkeypatch, open_re
         return True
 
     monkeypatch.setattr(webbrowser, "open", open_browser)
-    args = ["demo", "--out", out.name]
     if open_report:
         args.append("--open")
     assert main(args) == 0
@@ -113,7 +159,7 @@ def test_demo_opens_dashboard_only_when_requested(tmp_path, monkeypatch, open_re
     assert opened == ([dashboard.as_uri()] if open_report else [])
 
 
-@pytest.mark.parametrize("failure", ["false", "browser-error", "os-error"])
+@pytest.mark.parametrize("failure", ["false", "browser-error", "os-error", "bad-quoting", "blank-command"])
 def test_demo_open_failure_is_nonfatal(tmp_path, monkeypatch, capsys, failure):
     import webbrowser
 
@@ -127,6 +173,10 @@ def test_demo_open_failure_is_nonfatal(tmp_path, monkeypatch, capsys, failure):
             raise webbrowser.Error("No browser")
         if failure == "os-error":
             raise OSError("No browser")
+        if failure == "bad-quoting":
+            raise ValueError("No closing quotation")
+        if failure == "blank-command":
+            raise IndexError("list index out of range")
         return False
 
     monkeypatch.setattr(webbrowser, "open", open_browser)

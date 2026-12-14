@@ -78,17 +78,29 @@ def duckdb_error():
     return duckdb.Error
 
 
-def _open_dashboard(out):
+def _open_dashboard(out, *, protect_stdout=False):
     """Open the finished report, without making browser availability a requirement."""
     import webbrowser
+    from contextlib import ExitStack, redirect_stdout
     from pathlib import Path
 
     dashboard = Path(out).resolve() / "dashboard.html"
     try:
-        opened = webbrowser.open(dashboard.as_uri())
-    except (webbrowser.Error, OSError):
+        with ExitStack() as stack:
+            if protect_stdout and sys.stdout is not None:
+                # Browser launchers can also write through the stdout inherited by child processes.
+                sys.stdout.flush()
+                sink = stack.enter_context(open(os.devnull, "w"))
+                saved_stdout = os.dup(1)
+                stack.callback(os.close, saved_stdout)
+                os.dup2(sink.fileno(), 1)
+                stack.callback(os.dup2, saved_stdout, 1)
+                stack.enter_context(redirect_stdout(sink))
+            opened = webbrowser.open(dashboard.as_uri())
+    except (webbrowser.Error, OSError, ValueError, IndexError):
+        # webbrowser can also fail while parsing a malformed BROWSER command.
         opened = False
-    if not opened:
+    if not opened and sys.stderr is not None:
         print(f"Could not open a browser; open {dashboard} manually.", file=sys.stderr)
 
 
@@ -153,6 +165,7 @@ def main(argv=None):
         "a folder of your fix procedures (.docx, .pdf, .md, .txt): each incident that needs a person shows "
         "the matching sections as written. Runs locally and changes no decision. PDFs need the runbooks extra"))
     pt.add_argument("--out", default="dataranger-report")
+    pt.add_argument("--open", action="store_true", help="open the generated dashboard in your browser")
     pt.add_argument("--json", action="store_true", help="print only a machine-readable JSON summary")
     pt.add_argument("--quiet", action="store_true", help=(
         "print nothing to stdout unless an incident needs review (for cron and CI logs); "
@@ -466,6 +479,8 @@ def main(argv=None):
             failed = post(webhook, markdown(res, table, report=str(Path(args.out) / "dashboard.html")))
             if failed:  # a note only: the patrol itself worked, so the exit code stays as it is
                 print(f"dataranger: note: could not post to the webhook: {failed}", file=sys.stderr)
+        if args.open:
+            _open_dashboard(args.out, protect_stdout=args.json or args.quiet)
         return 2 if args.fail_on_escalate and escalated else 0
     if args.command == "bench":
         from .bench import detect, generate, inject, score
