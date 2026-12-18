@@ -304,6 +304,7 @@ function render(){summary();trail();list();detail()}
 // select() rebuilds the list, so focus the new button.
 function focusIncident(){
  const button=document.querySelector('.item[aria-current="true"]');
+ if(!button)return;
  button.focus({preventScroll:true});
  button.scrollIntoView({block:'nearest'});
 }
@@ -312,6 +313,10 @@ function shortcut(e){
  if(skipKey(e))return;
  if(e.target.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;
  if(e.key==='/'){e.preventDefault();sEl.focus();return}
+ if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+  if(e.shiftKey)return;
+  if(e.target!==document.body&&!document.getElementById('list').contains(e.target))return;
+ }
  const next=e.key==='j'||e.key==='ArrowDown';
  if(!next&&e.key!=='k'&&e.key!=='ArrowUp')return;
  const rows=Array.from(document.querySelectorAll('#list .item'));

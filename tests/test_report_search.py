@@ -129,12 +129,14 @@ const tabBtns = ['escalate', 'fixed', 'benign', 'open', 'all'].map(t => {
 });
 // Rebuild the button stubs when list() replaces the displayed rows.
 let buttons = [];
+els.list.contains = target => target === els.list || buttons.includes(target);
 els.list.querySelectorAll = () => {
   buttons = Array.from(els.list.innerHTML.matchAll(/data-i="([0-9]+)" aria-current="(true|false)"/g),
     ([, i, current]) => ({ ...makeEl('item'), dataset: { i }, current: current === 'true' }));
   return buttons;
 };
 global.document = {
+  body: makeEl('body'),
   getElementById: id => els[id] || makeEl(id),
   querySelectorAll: sel => sel === '[data-tab]' ? tabBtns : sel === '#list .item' ? buttons : [],
   querySelector: sel => sel === '.item[aria-current="true"]' ? buttons.find(b => b.current) : null,
@@ -150,7 +152,7 @@ function visibleItems() {
   return (els.list.innerHTML.match(/class="item"/g) || []).length;
 }
 function assert(cond, msg) { if (!cond) throw new Error(msg); }
-function press(key, target = {}, options = {}) {
+function press(key, target = document.body, options = {}) {
   let prevented = false;
   events.keydown?.({key, target, ...options, preventDefault() { prevented = true; }});
   return prevented;
@@ -225,7 +227,26 @@ check('k', 0);
 els.search.value = 'no-match';
 els.search.listeners.input[0]();
 assert(!press('j') && location.hash === '#incident=0', 'empty results leave selection alone');
+els.search.focus();
+focusIncident();
+assert(document.activeElement === els.search, 'no row to focus');
 """, incidents=[duplicate, dict(fixed, partition="2026-11-24"), dict(mix, partition="2026-12-01"), mix])
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_arrows_leave_detail_scrolling_and_shift_selection_alone():
+    _run_dashboard("""
+const detailButton = els.detail.querySelector('.copy-link');
+detailButton.tagName = 'BUTTON';
+for (const key of ['ArrowDown', 'ArrowUp']) {
+  assert(!press(key, detailButton), 'scroll the detail panel');
+  assert(!press(key, document.body, {shiftKey:true}), 'extend selection on page');
+  assert(!press(key, buttons[0], {shiftKey:true}), 'extend selection in list');
+}
+assert(buttons[0].current && location.hash === '', 'same incident');
+assert(press('j', detailButton) && buttons[1].current, 'j still works from detail');
+assert(press('ArrowUp', buttons[1]) && buttons[0].current, 'arrow works inside the list');
+""")
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
