@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Dashboard keyboard shortcuts** (#212). Use `j` or ↓ for the next visible incident, `k` or ↑ for the previous one, and `/` to focus search. Navigation follows the current tab and search filter.
+
 ## 0.9.4 (2026-12-17)
 
 Two new places DataRanger can work: it reads a Postgres database directly, and it can page PagerDuty when an incident needs a person. All nine changes below came from contributors outside the project. The engine is the same as 0.9.3: upgrading changes nothing about how a patrol detects, fixes or escalates.

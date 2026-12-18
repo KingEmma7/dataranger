@@ -61,9 +61,12 @@ h1{font-size:30px;line-height:1.1;margin:0;font-weight:600}.sub{color:var(--ridg
 .search{min-width:0;flex:1;font:inherit;font-size:14px;padding:6px 10px;border:1px solid var(--line);border-radius:7px;background:var(--fog);color:var(--ink)}
 .search::placeholder{color:var(--ridge)}
 .search:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.shortcuts{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;padding:7px 12px;font-size:13px;color:var(--ridge);border-bottom:1px solid var(--line)}
+.shortcuts kbd{font:inherit;font-weight:600;color:var(--ink)}
 .list{list-style:none;margin:0;padding:0;max-height:560px;overflow:auto}
 .item{display:grid;grid-template-columns:14px 1fr auto;gap:10px;align-items:center;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:11px 14px;color:var(--ink)}
 .item:hover{background:var(--moss)}.item[aria-current="true"]{background:var(--moss);box-shadow:inset 3px 0 0 var(--canopy)}
+.item:focus-visible{outline-offset:-3px}
 .item .d{font-weight:600}.item .a{display:block;color:var(--ridge);font-size:13px}
 .mark{width:12px;height:12px;border-radius:50%}.mark.escalate{background:var(--blaze);border-radius:2px;transform:rotate(45deg) scale(.85)}
 .mark.fixed{background:var(--canopy)}.mark.benign{border:2px solid var(--canopy)}.mark.open{border:2px dashed var(--ridge)}
@@ -108,7 +111,7 @@ h3{font-size:16px;margin:18px 0 8px;font-weight:600}
 --fog:#ffffff;--surface:#ffffff;--ink:#000000;--ridge:#3d4743;--line:#b9c2bd;color-scheme:light}
 body{background:#fff;font-size:11pt}.app{display:block;min-height:0}.side,.toast,.actions,.tabs{display:none}.search-wrap{display:none}main{padding:0}.work{display:block}
 .trail,.summary,.gatebox,.item,.detail,.facts,.cands tr{break-inside:avoid;page-break-inside:avoid}.detail{margin-top:16px}
-.copy-link{display:none}
+.copy-link,.shortcuts{display:none}
 .mark,.stop b,.legend i,.badge,.gap i,.chip{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 main a[href]:not([href^="#"])::after{content:" (" attr(href) ")";font-size:.85em;word-break:break-all}}
 """
@@ -197,7 +200,10 @@ function list(){const ul=document.getElementById('list');const q=(document.getEl
  ul.innerHTML=rows.length?rows.map(r=>`<li><button class="item" data-i="${r.i}" aria-current="${r.i===sel}"><span class="mark ${r.k}"></span>
   <span><span class="d">${fmtDate(r.partition)}</span><span class="a">${(r.detectors||['schema_contract']).map(a=>ALERT[a]||a).slice(0,2).join(', ')}</span></span>
   <span class="state">${r.state||''}</span></button></li>`).join(''):`<li class="empty">${q?'No incidents match.':(tab==='escalate'?'Nothing needs you. The patrol handled every incident on its own or found nothing wrong.':'No incidents here.')}</li>`;
- ul.querySelectorAll('.item').forEach(b=>b.onclick=()=>select(+b.dataset.i))}
+ ul.querySelectorAll('.item').forEach(b=>b.onclick=e=>{
+  select(+b.dataset.i);
+  if(e.detail===0)focusIncident(); // Enter, Space or assistive activation
+ })}
 
 function why(r){const c=r.chosen;const ctx=r.context||{};
  if(r.k==='open')return`This partition is short of the source's control totals by ${pct(ctx.gap)}, but it is still inside the lateness window (${ctx.lateness_days} day${ctx.lateness_days===1?'':'s'}), so it may just be waiting on records that haven't arrived yet. It will be checked again on the next patrol.`;
@@ -295,10 +301,34 @@ function openIncident(){
 }
 function tabs(){document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===tab))}
 function render(){summary();trail();list();detail()}
+// select() rebuilds the list, so focus the new button.
+function focusIncident(){
+ const button=document.querySelector('.item[aria-current="true"]');
+ button.focus({preventScroll:true});
+ button.scrollIntoView({block:'nearest'});
+}
+function skipKey(e){return e.defaultPrevented||e.isComposing||e.ctrlKey||e.altKey||e.metaKey}
+function shortcut(e){
+ if(skipKey(e))return;
+ if(e.target.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;
+ if(e.key==='/'){e.preventDefault();sEl.focus();return}
+ const next=e.key==='j'||e.key==='ArrowDown';
+ if(!next&&e.key!=='k'&&e.key!=='ArrowUp')return;
+ const rows=Array.from(document.querySelectorAll('#list .item'));
+ if(!rows.length)return;
+ e.preventDefault();
+ const current=rows.findIndex(b=>+b.dataset.i===sel);
+ // A tab or search change can hide the selection. Enter from the corresponding end.
+ const index=current<0?(next?0:rows.length-1):current+(next?1:-1);
+ const target=rows[index]||rows[current];
+ if(+target.dataset.i!==sel)select(+target.dataset.i);
+ focusIncident();
+}
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;tabs();list()});
 const sEl=document.getElementById('search');
 if(sEl){sEl.addEventListener('input',list);sEl.addEventListener('search',list);
- sEl.addEventListener('keydown',e=>{if(e.key==='Escape'&&sEl.value){sEl.value='';list()}})}
+ sEl.addEventListener('keydown',e=>{if(!skipKey(e)&&e.key==='Escape'&&sEl.value){sEl.value='';list()}})}
+window.addEventListener('keydown',shortcut);
 window.addEventListener('hashchange',openIncident);
 if(!openIncident()){tabs();render()}
 """
@@ -350,6 +380,7 @@ def render(incidents: list[dict], title: str, run_date: str, meta: dict | None =
 <button role="tab" data-tab="benign">Left alone <em></em></button><button role="tab" data-tab="open">Waiting <em></em></button><button role="tab" data-tab="all">All <em></em></button></div>
 <div class="search-wrap"><input class="search" id="search" type="search" autocomplete="off" placeholder="Filter by date, segment, or problem…" aria-label="Filter incidents by date, segment, or problem">
 <button type="button" class="btn" id="download" disabled>Download CSV</button></div>
+<p class="shortcuts"><span><kbd>j</kbd> or <kbd>↓</kbd> Next</span><span><kbd>k</kbd> or <kbd>↑</kbd> Previous</span><span><kbd>/</kbd> Search</span></p>
 <ul class="list" id="list"></ul></section><section class="detail" id="detail" aria-live="polite"></section></div>
 </main></div><div class="toast" id="toast" role="status"></div>
 <script type="application/json" id="data">{data}</script><script>{JS}</script></body></html>"""
