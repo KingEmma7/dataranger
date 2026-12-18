@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- **Dashboard keyboard shortcuts** (#212). Use `j` or ↓ for the next visible incident, `k` or ↑ for the previous one, and `/` to focus search. Navigation follows the current tab and search filter.
+- **Shell completion for bash and zsh** (#214, #228, contributed by @devsoniclk). `dataranger completion bash` and `dataranger completion zsh` print a completion script that you turn on with `eval "$(dataranger completion bash)"` in your profile. The word lists are generated from the argument parser itself, so a new sub-command or option appears in both shells without a second edit, and options with fixed choices (`bench --size`, `note --decision`) complete those. Options that take a file or a folder fall back to the shell's own path completion. The zsh script loads `compinit` itself when the shell has not run it yet, so the `eval` line can be the first completion line in a `.zshrc`. See the Shell completion section of `docs/getting-started.md`.
+
+- **Dashboard keyboard shortcuts** (#212). Use `j` and `k` for the next and previous visible incidents, and `/` to focus search. The down and up arrows also navigate when focus is in the incident list or on the page body.
 
 ## 0.9.4 (2026-12-17)
 
